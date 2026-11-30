@@ -14,6 +14,8 @@ const JOB_TIME_HEADERS = JOB_TIME_BASE_HEADERS.concat(JOB_TIME_NOTE_HEADERS, JOB
 const PAUSED_JOB_TIME_KEY_PREFIX = 'PAUSED_JOB_TIME_';
 const SAVED_JOB_TIME_KEY_PREFIX = 'SAVED_JOB_TIME_';
 const JOB_TIME_NOTE_KEY_PREFIX = 'JOB_TIME_NOTE_';
+const JOB_TIME_LIMIT_MS = 24 * 60 * 60 * 1000;
+const JOB_TIME_AUTO_STOP_NOTE = 'Automatically clocked out after 24 hours because the job was left clocked in.';
 
 function pausedJobTimeKey_(userId) {
   return PAUSED_JOB_TIME_KEY_PREFIX + String(userId || '');
@@ -71,8 +73,7 @@ function toggleSavedJob(actor, data) {
   return { success: true, saved: !exists, savedJobs: next };
 }
 
-function getJobTimeEntriesSheet_() {
-  const ss = getTrackingSpreadsheet();
+function getJobTimeEntriesSheet_(ss = getTrackingSpreadsheet()) {
   let sheet = ss.getSheetByName(JOB_TIME_SHEET_NAME);
   if (!sheet) sheet = ss.insertSheet(JOB_TIME_SHEET_NAME);
 
@@ -190,7 +191,8 @@ function getJobTimeLog(actor, params) {
         return day >= range.from && day <= range.to;
       })
       .map(jobTimeLogEntryFromRow_)
-      .reverse();
+      .reverse()
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     return { success: true, entries };
   } catch (err) {
     console.error('Job time log failed for user %s: %s', actor.id, err && err.message);
@@ -300,14 +302,16 @@ function updateJobTimeNote(actor, data) {
     if (rowIndex === -1) return { success: false, error: 'Time entry not found' };
     if (String(rows[rowIndex][1] || '') !== String(actor.id || '')) return { error: 'forbidden' };
     saveJobTimeNote_(actor.id, String(rows[rowIndex][4] || ''), notes);
-    sheet.getRange(rowIndex + 1, 12).setValue(sanitizeSheetText(notes));
+    const savedNotes = String(rows[rowIndex][11] || '').split('\n').includes(JOB_TIME_AUTO_STOP_NOTE)
+      ? withJobTimeAutoStopNote_(notes) : notes;
+    sheet.getRange(rowIndex + 1, 12).setValue(sanitizeSheetText(savedNotes));
     const paused = getPausedJobTimeEntries_(actor.id);
     if (paused.some(entry => String(entry.entryId || '') === entryId)) {
       savePausedJobTimeEntries_(actor.id, paused.map(entry => String(entry.entryId || '') === entryId
         ? { ...entry, notes: notes }
         : entry));
     }
-    return { success: true, notes };
+    return { success: true, notes: savedNotes };
   } catch (err) { return { success: false, error: 'Could not save note' }; }
   finally { lock.releaseLock(); }
 }
@@ -323,6 +327,9 @@ function updateJobTimeEntry(actor, data) {
   if (!startedAt) return { success: false, error: 'Valid start time is required' };
   if (endedText && !endedAt) return { success: false, error: 'Valid end time is required' };
   if (endedAt && endedAt.getTime() < startedAt.getTime()) return { success: false, error: 'End time must be after start time' };
+  if (endedAt && endedAt.getTime() - startedAt.getTime() > JOB_TIME_LIMIT_MS) {
+    return { success: false, error: 'A time entry cannot exceed 24 hours' };
+  }
 
   let resolvedJobName = '';
   let costingEntry = false;
@@ -359,6 +366,9 @@ function updateJobTimeEntry(actor, data) {
     const rowIndex = rows.findIndex((row, index) => index > 0 && String(row[0] || '') === entryId);
     if (rowIndex === -1) return { success: false, error: 'Time entry not found' };
     const editedAt = jobTimeNow_();
+    if (!endedAt && editedAt.getTime() - startedAt.getTime() >= JOB_TIME_LIMIT_MS) {
+      return { success: false, error: 'An entry more than 24 hours old requires a stop time' };
+    }
     const legacyRow = rows[rowIndex].length <= JOB_TIME_BASE_HEADERS.length + JOB_TIME_AUDIT_HEADERS.length;
     const next = rows[rowIndex].slice(0, legacyRow ? 14 : JOB_TIME_HEADERS.length);
     while (next.length < JOB_TIME_HEADERS.length) next.push('');
@@ -410,19 +420,59 @@ function deleteJobTimeEntry(actor, data) {
 function activeJobTimeRows_(rows, userId) {
   const active = [];
   for (let i = 1; i < rows.length; i++) {
-    if (String(rows[i][1] || '') !== String(userId || '')) continue;
+    if (userId != null && String(rows[i][1] || '') !== String(userId)) continue;
     if (String(rows[i][10] || '') === 'active' && !rows[i][8]) active.push({ rowIndex: i + 1, row: rows[i] });
   }
   return active;
 }
 
+function isJobTimeExpired_(row, now) {
+  const startedAt = row[7] && jobTimeDate_(row[7]);
+  return !!startedAt && now.getTime() - startedAt.getTime() >= JOB_TIME_LIMIT_MS;
+}
+
+function withJobTimeAutoStopNote_(notes) {
+  const text = String(notes || '');
+  if (text.split('\n').includes(JOB_TIME_AUTO_STOP_NOTE)) return text;
+  return [text, JOB_TIME_AUTO_STOP_NOTE].filter(Boolean).join('\n');
+}
+
 function closeActiveJobTimeRows_(sheet, activeRows, endedAt) {
   activeRows.forEach(entry => {
     const startedAt = jobTimeDate_(entry.row[7]);
-    const elapsed = startedAt ? Math.max(0, (endedAt.getTime() - startedAt.getTime()) / 60000) : 0;
+    const automatic = isJobTimeExpired_(entry.row, endedAt);
+    const stop = automatic ? new Date(startedAt.getTime() + JOB_TIME_LIMIT_MS) : endedAt;
+    const elapsed = startedAt ? Math.max(0, (stop.getTime() - startedAt.getTime()) / 60000) : 0;
     const minutes = Math.round(elapsed * 100) / 100;
-    sheet.getRange(entry.rowIndex, 9, 1, 3).setValues([[endedAt, minutes, 'closed']]);
+    const values = [stop, minutes, 'closed'];
+    if (automatic) values.push(sanitizeSheetText(withJobTimeAutoStopNote_(entry.row[11])));
+    sheet.getRange(entry.rowIndex, 9, 1, values.length).setValues([values]);
   });
+}
+
+function scheduledJobTimeAutoStop() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    const trackingId = PropertiesService.getScriptProperties().getProperty('TRACKING_SHEET_ID');
+    if (!trackingId) return;
+    // A failed open should be retried on the next run, never switch workbooks.
+    const workbook = SpreadsheetApp.openById(trackingId);
+    const sheet = workbook.getSheetByName(JOB_TIME_SHEET_NAME);
+    if (!sheet) return;
+    const rows = sheet.getDataRange().getValues();
+    const now = jobTimeNow_();
+    let expired = activeJobTimeRows_(rows).filter(item => isJobTimeExpired_(item.row, now));
+    if (!expired.length) return;
+    if (rows[0][11] !== JOB_TIME_NOTE_HEADERS[0]) {
+      const migratedRows = getJobTimeEntriesSheet_(workbook).getDataRange().getValues();
+      expired = activeJobTimeRows_(migratedRows).filter(item => isJobTimeExpired_(item.row, now));
+    }
+    closeActiveJobTimeRows_(sheet, expired, now);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function resolveJobTimeSelection_(actor, data) {
@@ -465,7 +515,8 @@ function getJobTimeStatus(actor) {
   if (!canUseJobSelector(actor && actor.department)) return { error: 'forbidden' };
   try {
     const rows = getJobTimeEntriesSheet_().getDataRange().getValues();
-    const activeRows = activeJobTimeRows_(rows, actor.id);
+    const now = jobTimeNow_();
+    const activeRows = activeJobTimeRows_(rows, actor.id).filter(item => !isJobTimeExpired_(item.row, now));
     const active = activeRows.map(item => jobTimeEntryFromRow_(item.row));
     const paused = getPausedJobTimeEntries_(actor.id).map(entry => ({ ...entry, paused: true }));
     const entries = active.concat(paused);
@@ -487,7 +538,9 @@ function pauseJobTime(actor, data) {
     const activeRow = activeJobTimeRows_(rows, actor.id)
       .find(item => String(item.row[0] || '') === entryId);
     if (!activeRow) return { success: false, error: 'Active time entry not found' };
-    closeActiveJobTimeRows_(sheet, [activeRow], jobTimeNow_());
+    const now = jobTimeNow_();
+    closeActiveJobTimeRows_(sheet, [activeRow], now);
+    if (isJobTimeExpired_(activeRow.row, now)) return { success: false, error: 'This job already reached the 24-hour limit' };
     const pausedEntry = { ...jobTimeEntryFromRow_(activeRow.row), paused: true, startedAt: '' };
     const paused = getPausedJobTimeEntries_(actor.id)
       .filter(entry => String(entry.entryId || '') !== entryId);
@@ -537,8 +590,11 @@ function startJobTime(actor, data) {
     lock.waitLock(10000);
     const sheet = getJobTimeEntriesSheet_();
     const rows = sheet.getDataRange().getValues();
-    const activeRows = activeJobTimeRows_(rows, actor.id);
     const startedAt = jobTimeNow_();
+    const actorRows = activeJobTimeRows_(rows, actor.id);
+    const expired = actorRows.filter(item => isJobTimeExpired_(item.row, startedAt));
+    closeActiveJobTimeRows_(sheet, expired, startedAt);
+    const activeRows = actorRows.filter(item => !expired.includes(item));
     // Legacy single-selection callers retain switch-job behavior.
     if (!(Array.isArray(data && data.selections) && data.selections.length)) {
       const selection = selections[0];

@@ -400,6 +400,61 @@ test('Stop Work closes the active segment and is harmless when already stopped',
   assert.equal(sheet.rows.length, 2);
 });
 
+test('the scheduled clock-out closes only expired segments at their exact 24-hour deadline', () => {
+  const context = loadBackend({
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+  });
+  const now = new Date('2026-11-30T18:00:00Z');
+  const header = Array.from(vm.runInContext('JOB_TIME_HEADERS', context));
+  const row = (id, start, stop, status, notes) => [
+    id, id, 'Employee', 'Paint', '260101', 'Job', 'assigned', new Date(start), stop, '', status, notes, '', '', '',
+  ];
+  const sheet = createSheet([
+    header,
+    row('overdue', '2026-11-28T16:25:00Z', '', 'active', 'Mask lobby'),
+    row('at-limit', '2026-11-29T18:00:00Z', '', 'active', ''),
+    row('under-limit', '2026-11-29T18:00:01Z', '', 'active', ''),
+    row('closed', '2026-11-27T18:00:00Z', new Date('2026-11-27T19:00:00Z'), 'closed', 'Original note'),
+  ]);
+  let flushes = 0;
+  context.PropertiesService.getScriptProperties().setProperty('TRACKING_SHEET_ID', 'tracking');
+  context.SpreadsheetApp = {
+    openById(id) {
+      assert.equal(id, 'tracking');
+      return { getSheetByName: name => name === 'JobTimeEntries' ? sheet : null };
+    },
+    flush() { flushes++; },
+  };
+  context.jobTimeNow_ = () => now;
+
+  context.scheduledJobTimeAutoStop();
+  context.scheduledJobTimeAutoStop();
+  const note = 'Automatically clocked out after 24 hours because the job was left clocked in.';
+  assert.deepEqual(sheet.rows[1].slice(8, 12), [new Date('2026-11-29T16:25:00Z'), 1440, 'closed', `Mask lobby\n${note}`]);
+  assert.deepEqual(sheet.rows[2].slice(8, 12), [now, 1440, 'closed', note]);
+  assert.deepEqual(sheet.rows[3].slice(8, 12), ['', '', 'active', '']);
+  assert.equal(sheet.rows[4][11], 'Original note');
+  assert.equal(flushes, 1);
+});
+
+test('manual Stop Work also caps an overdue timer when the scheduled clock-out has not run', () => {
+  const context = loadBackend();
+  const header = Array.from(vm.runInContext('JOB_TIME_HEADERS', context));
+  const sheet = createSheet([header, [
+    'entry-1', 'paint-1', 'Pat Painter', 'Paint', '260101', 'Job', 'assigned',
+    new Date('2026-11-29T14:00:00Z'), '', '', 'active', '', '', '', '',
+  ]]);
+  const actor = { id: 'paint-1', department: 'Paint' };
+  context.getJobTimeEntriesSheet_ = () => sheet;
+  context.jobTimeNow_ = () => new Date('2026-11-30T14:10:00Z');
+
+  assert.equal(context.getJobTimeStatus(actor).activeEntries.length, 0);
+  assert.equal(context.stopJobTime(actor, { entryId: 'entry-1' }).stopped, true);
+  assert.equal(sheet.rows[1][8].toISOString(), '2026-11-30T14:00:00.000Z');
+  assert.equal(sheet.rows[1][9], 1440);
+  assert.match(sheet.rows[1][11], /job was left clocked in/);
+});
+
 test('pausing closes the segment, keeps it in status, resumes in a new row, and paused Stop only dismisses it', () => {
   const context = loadBackend();
   const sheet = createSheet([
@@ -568,6 +623,7 @@ test('hours-log edits preserve the stored job name when the number is unchanged'
   ]);
   context.getJobTimeEntriesSheet_ = () => sheet;
   context.lookupSquarecoilJob_ = () => { throw new Error('unchanged job numbers should not be looked up'); };
+  context.jobTimeNow_ = () => new Date('2026-08-24T15:00:00.000Z');
 
   const result = context.updateJobTimeEntry(
     { id: 'a1', name: 'Ada', department: 'Admin' },

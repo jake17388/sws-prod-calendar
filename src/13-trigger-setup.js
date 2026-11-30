@@ -3,10 +3,11 @@
 // there's a single thing to run after a deploy that adds or changes one. Run
 // from the Apps Script editor: Run > setupAllTriggers.
 //
-// Both are idempotent — running this repeatedly won't stack duplicate triggers.
+// Running this repeatedly won't stack duplicate triggers.
 function setupAllTriggers() {
   ensureSquarecoilRefreshTrigger();
   ensureBackupTrigger();
+  ensureJobTimeAutoStopTrigger();
   const summary = ScriptApp.getProjectTriggers()
     .map(t => t.getHandlerFunction())
     .join(', ');
@@ -14,19 +15,33 @@ function setupAllTriggers() {
   return summary;
 }
 
-// Normal app traffic self-heals the backup trigger at most once per hour, so
+// Normal app traffic self-heals operational triggers at most once per hour, so
 // a deploy never depends on someone remembering an Apps Script editor step.
 // Failure is recorded for Admins but does not block the production calendar.
 function ensureOperationalTriggersOnce() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('operational_triggers_checked')) return;
+  const cacheKey = 'operational_triggers_checked_v2';
+  if (cache.get(cacheKey)) return;
   try {
+    ensureJobTimeAutoStopTrigger();
     ensureSquarecoilRefreshTrigger();
     ensureBackupTrigger();
     clearOperationalFailure('trigger-setup');
-    cache.put('operational_triggers_checked', '1', 3600);
+    cache.put(cacheKey, '1', 3600);
   } catch (err) {
     recordOperationalFailure('trigger-setup', err);
+  }
+}
+
+function ensureJobTimeAutoStopTrigger() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const handler = 'scheduledJobTimeAutoStop';
+    const exists = ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === handler);
+    if (!exists) ScriptApp.newTrigger(handler).timeBased().everyMinutes(1).create();
+  } finally {
+    lock.releaseLock();
   }
 }
 
