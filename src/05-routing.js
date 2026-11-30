@@ -228,6 +228,10 @@ function routePost(e) {
   if (data.action === 'saveProductionStatuses') return respond(() => saveProductionStatuses(actor, data));
   if (data.action === 'addAdditionalFile') return respond(() => addAdditionalFile(actor, data));
   if (data.action === 'deleteAdditionalFile') return respond(() => deleteAdditionalFile(actor, data));
+  if (data.action === 'saveSquarecoilApiKey') {
+    if (actor.department !== 'Admin') return json({ error: 'forbidden' });
+    return json(saveSquarecoilApiKey_(data.key));
+  }
   if (data.action === 'refreshSquarecoilFilesNow') {
     return respond(() => {
       if (actor.department !== 'Admin') return { error: 'forbidden' };

@@ -164,6 +164,8 @@ export const deleteAdditionalFile = (jobKey, fileId) =>
 
 export const fetchSquarecoilStatus = () => scriptGet('getSquarecoilStatus');
 
+export const saveSquarecoilApiKey = key => scriptPost({ action: 'saveSquarecoilApiKey', key });
+
 export const fetchSystemHealth = () => scriptGet('getSystemHealth');
 
 export const refreshSquarecoilFilesNow = () => scriptPost({ action: 'refreshSquarecoilFilesNow' });

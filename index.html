@@ -252,6 +252,16 @@
           <span id="squarecoil-status-text" class="settings-status-pill"></span>
         </div>
         <button class="settings-action primary" id="squarecoil-refresh-btn" hidden>Refresh Production Files now</button>
+        <details id="squarecoil-key-settings">
+          <summary>Set read-only API key</summary>
+          <form id="squarecoil-key-form" method="post">
+            <label class="settings-field">
+              <span>SquareCoil API key</span>
+              <input id="squarecoil-api-key" type="password" autocomplete="new-password" maxlength="512" required />
+            </label>
+            <button class="settings-action primary" id="squarecoil-key-save" type="submit">Save and verify key</button>
+          </form>
+        </details>
         <div id="squarecoil-hint" class="notes-save-hint" role="status" aria-live="polite"></div>
       </section>
 
@@ -481,6 +491,6 @@
   </div>
 </div>
 
-<script type="module" src="js/app.js?v=2026.11.30.2"></script>
+<script type="module" src="js/app.js?v=2026.11.30.3"></script>
 </body>
 </html>

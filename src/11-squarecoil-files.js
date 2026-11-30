@@ -138,6 +138,27 @@ function squarecoilApiConnectionStatus_() {
   }
 }
 
+function saveSquarecoilApiKey_(value) {
+  const key = typeof value === 'string' ? value.trim() : '';
+  if (!/^[A-Za-z0-9._~-]{12,512}$/.test(key)) {
+    return { success: false, error: 'bad_request', message: 'Enter a valid SquareCoil API key.' };
+  }
+  try {
+    squarecoilReadApi_(key);
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      return { success: false, error: 'squarecoil_access', message: 'SquareCoil rejected the key. Use a key with Read access.' };
+    }
+    return { success: false, error: 'squarecoil_unavailable', message: 'Could not verify the key with SquareCoil. Try again.' };
+  }
+  try {
+    PropertiesService.getScriptProperties().setProperty(SQUARECOIL_API_KEY_PROPERTY, key);
+  } catch (err) {
+    return { success: false, error: 'storage_failed', message: 'Apps Script could not save the key. Try again.' };
+  }
+  return { success: true, connected: true, apiStatus: 'read' };
+}
+
 function squarecoilResponseHeader_(response, name) {
   const headers = response.getAllHeaders ? response.getAllHeaders() : response.getHeaders();
   const wanted = String(name).toLowerCase();

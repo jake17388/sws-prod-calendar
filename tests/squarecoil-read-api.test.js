@@ -103,3 +103,27 @@ test('a temporary API error reports the last verified copy while access failures
   upstream[api + route] = { status: 403 };
   assert.equal(recheck().error, 'squarecoil_access');
 });
+
+test('only an admin can save a validated read key and the response never echoes it', () => {
+  const secret = 'test-read-credential';
+  for (const [department, access, expected] of [
+    ['Assembly', 'read', 'forbidden'],
+    ['Admin', 'write', 'squarecoil_access'],
+    ['Admin', 'read', null],
+  ]) {
+    const { context, calls } = loadApi({}, access);
+    const saved = [];
+    context.resolveActor = () => ({ department });
+    context.json = value => value;
+    context.PropertiesService.getScriptProperties = () => ({
+      setProperty: (name, value) => saved.push([name, value]),
+    });
+    const result = context.routePost({
+      postData: { contents: JSON.stringify({ action: 'saveSquarecoilApiKey', token: 'session', key: secret }) },
+    });
+    assert.equal(result.error || null, expected);
+    assert.equal(JSON.stringify(result).includes(secret), false);
+    assert.deepEqual(saved, expected ? [] : [['SQUARECOIL_API_KEY', secret]]);
+    assert.deepEqual(calls.map(call => call.url), department === 'Admin' ? [api + '/api-key'] : []);
+  }
+});

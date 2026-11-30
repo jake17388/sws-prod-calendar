@@ -1,4 +1,4 @@
-import { fetchSquarecoilStatus, refreshSquarecoilFilesNow } from '../api.js';
+import { fetchSquarecoilStatus, refreshSquarecoilFilesNow, saveSquarecoilApiKey } from '../api.js';
 import { currentDepartment } from '../auth.js';
 import { showToast } from '../toast.js';
 
@@ -17,7 +17,7 @@ function renderStatus(status) {
     : connected ? 'Connected (legacy PDF lookup)' : 'Not connected';
   statusText.classList.toggle('connected', connected);
   document.getElementById('squarecoil-refresh-btn').hidden = !connected;
-  if (status.apiStatus === 'missing') setHint('Add SQUARECOIL_API_KEY in Apps Script properties to enable read-only API downloads.');
+  if (status.apiStatus === 'missing') setHint('Set a key with Read access to enable SquareCoil API downloads.');
   if (status.apiStatus === 'access') setHint('SquareCoil rejected the key. Production Files require a key with Read access.');
   if (status.apiStatus === 'unavailable') setHint('Could not verify the SquareCoil API key.');
 }
@@ -49,6 +49,35 @@ function handleRefresh() {
     .finally(() => { button.disabled = false; });
 }
 
+async function handleKeySave(event) {
+  event.preventDefault();
+  if (!isAdmin()) return;
+  const input = document.getElementById('squarecoil-api-key');
+  const button = document.getElementById('squarecoil-key-save');
+  const key = input.value.trim();
+  event.currentTarget.reset();
+  if (!key) return;
+  input.disabled = true;
+  button.disabled = true;
+  setHint('Verifying the SquareCoil key…');
+  try {
+    const result = await saveSquarecoilApiKey(key);
+    if (!result.success) {
+      setHint(result.message || 'Could not save the key.');
+      return;
+    }
+    renderStatus(result);
+    document.getElementById('squarecoil-key-settings').open = false;
+    setHint('Read-only connection verified and saved.');
+  } catch (err) {
+    setHint('Could not confirm that the key was saved. Reopen Settings to check the connection.');
+  } finally {
+    input.disabled = false;
+    button.disabled = false;
+  }
+}
+
 export function initSquarecoilSettings() {
   document.getElementById('squarecoil-refresh-btn').addEventListener('click', handleRefresh);
+  document.getElementById('squarecoil-key-form').addEventListener('submit', handleKeySave);
 }

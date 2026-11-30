@@ -454,6 +454,8 @@ function closeSettings() {
   setHeaderDimmed(false);
   // Don't leave the PIN sitting in the DOM once the panel is closed.
   document.getElementById('my-account-pin').value = '';
+  document.getElementById('squarecoil-key-form').reset();
+  document.getElementById('squarecoil-key-settings').open = false;
 }
 
 function saveMyAccount() {

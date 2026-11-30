@@ -140,7 +140,11 @@ async function mockBackend(page, { mustChangePin = false, department = 'Admin', 
       productionStatuses = payload.statuses;
       body = { success: true, statuses: productionStatuses };
     } else if (action === 'getSquarecoilStatus') {
-      body = { connected: false, hasCredentials: false };
+      body = { connected: false, apiStatus: 'missing' };
+    } else if (action === 'saveSquarecoilApiKey') {
+      body = payload.key === 'test-only-read-key'
+        ? { success: true, connected: true, apiStatus: 'read' }
+        : { success: false, message: 'SquareCoil rejected the key.' };
     } else if (action === 'getSystemHealth') {
       body = { healthy: true, backup: { current: true, lastAt: '2026-08-10T11:00:00.000Z', triggerInstalled: true }, trackingConfigured: true, lastFailure: null };
     } else if (action === 'getArchivedJobs') {
@@ -807,6 +811,20 @@ test.skip('Costing Buttons cannot be changed until their configuration finishes 
   await expect(page.getByRole('textbox', { name: 'Costing button name' })).toHaveCount(3);
   await expect(addButton).toBeEnabled();
   await expect(saveButton).toBeEnabled();
+});
+
+test('an Admin can verify a read-only SquareCoil key and the input is cleared', async ({ page }) => {
+  await mockBackend(page);
+  await login(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByText('Set a key with Read access to enable SquareCoil API downloads.')).toBeVisible();
+  await page.getByText('Set read-only API key', { exact: true }).click();
+  const key = page.getByLabel('SquareCoil API key');
+  await expect(key).toHaveAttribute('type', 'password');
+  await key.fill('test-only-read-key');
+  await page.getByRole('button', { name: 'Save and verify key' }).click();
+  await expect(page.getByText('Connected (read-only API)', { exact: true })).toBeVisible();
+  await expect(key).toHaveValue('');
 });
 
 test('an Admin can open the protected Job Selector hours log', async ({ page }) => {

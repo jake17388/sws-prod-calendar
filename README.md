@@ -146,9 +146,10 @@ remain searchable by their job number and saved history. There is no automatic
 purge.
 
 The job screen uses the production PDF on the newest SquareCoil design order.
-To enable API downloads, create a SquareCoil key with **Read** access and set
-`SQUARECOIL_API_KEY` in Apps Script Script Properties. The backend verifies
-the key is read-only before requesting project data. With no API key, the app
+To enable API downloads, create a SquareCoil key with **Read** access. A calendar
+Admin can save it under Settings → Squarecoil Integration → Set read-only API
+key. The backend verifies the key and stores it as `SQUARECOIL_API_KEY` in
+Apps Script Script Properties. With no API key, the app
 uses the legacy PDF lookup. The legacy credentials are also used by the Other
 Production queue and the job selector. Scheduled refreshes warm the Drive
 cache every six hours, and the viewer checks for a newer file each time it
