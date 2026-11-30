@@ -110,7 +110,7 @@ function routeGet(e) {
   if (action === 'getSquarecoilStatus') {
     const actor = resolveActor(e.parameter.token);
     if (!actor || actor.department !== 'Admin') return json(UNAUTHORIZED);
-    return json({ connected: isSquarecoilConfigured_() });
+    return json(squarecoilApiConnectionStatus_());
   }
   if (action === 'getSystemHealth') {
     const actor = resolveActor(e.parameter.token);
@@ -175,7 +175,8 @@ function routePost(e) {
     const jobNum = String(data.jobNum || '');
     if (!validJobKey(jobNum)) return json({ error: 'bad_request', message: 'Invalid job number' });
     if (!canAccessJobKey(actor, jobNum)) return json({ error: 'forbidden' });
-    return json(getSquarecoilProductionFile(jobNum));
+    const version = typeof data.version === 'string' ? data.version.slice(0, 160) : '';
+    return json(getSquarecoilProductionFile(jobNum, { revalidate: data.revalidate === true, version }));
   }
 
   const user = actor.name;
@@ -230,7 +231,8 @@ function routePost(e) {
   if (data.action === 'refreshSquarecoilFilesNow') {
     return respond(() => {
       if (actor.department !== 'Admin') return { error: 'forbidden' };
-      if (!isSquarecoilConfigured_()) return { success: false, error: 'Squarecoil credentials are not configured' };
+      const status = squarecoilApiConnectionStatus_();
+      if (!status.connected) return { success: false, error: 'A working Squarecoil connection is required' };
       try { return queueSquarecoilRefresh_(); } catch (err) { return { success: false, error: err.message }; }
     });
   }

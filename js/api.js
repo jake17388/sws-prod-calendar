@@ -147,8 +147,10 @@ export const deleteNote = (jobKey, noteId) =>
   scriptPost({ action: 'deleteNote', jobKey, scope: 'project', noteId });
 
 /** @param {string} jobNum @returns {Promise<{available: boolean, name?: string, base64?: string}>} */
-export const fetchProofFile = jobNum =>
-  scriptPost({ action: 'getProofFile', jobNum }, { tracksPendingWrite: false });
+export const fetchProofFile = (jobNum, options = {}) =>
+  scriptPost({
+    action: 'getProofFile', jobNum, revalidate: options.revalidate, version: options.version,
+  }, { tracksPendingWrite: false });
 
 /** @param {string} jobKey @param {{name: string, type: string}} file @param {string} base64 */
 export const uploadAdditionalFile = (jobKey, file, base64) =>

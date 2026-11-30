@@ -18,6 +18,8 @@ export async function storeProof(key, proof, now = Date.now(), cacheStorage = gl
         'Content-Type': proof.mimeType || 'application/pdf',
         'X-SWS-Cached-At': String(now),
         'X-SWS-File-Name': encodeURIComponent(proof.name || 'Production File.pdf'),
+        ...(proof.version && { 'X-SWS-File-Version': encodeURIComponent(proof.version) }),
+        ...(proof.checkedAt && { 'X-SWS-Checked-At': proof.checkedAt }),
       },
     });
     await cache.put(cacheRequest(key), response);
@@ -44,6 +46,8 @@ export async function readStoredProof(key, now = Date.now(), cacheStorage = glob
     return {
       name: decodeHeader(response.headers.get('X-SWS-File-Name'), 'Production File.pdf'),
       mimeType: response.headers.get('Content-Type') || 'application/pdf',
+      version: decodeHeader(response.headers.get('X-SWS-File-Version')),
+      checkedAt: response.headers.get('X-SWS-Checked-At') || '',
       bytes: new Uint8Array(await response.arrayBuffer()),
     };
   } catch (err) {

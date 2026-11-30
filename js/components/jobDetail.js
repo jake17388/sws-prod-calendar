@@ -14,7 +14,6 @@ import { productionProofCacheKey } from '../currentWeekProofPreload.mjs';
 import { deleteStoredProof, readStoredProof, storeProof } from '../proofDiskCache.mjs';
 import { queueJobCompletion } from '../jobCompletion.js';
 
-let currentProofBytes = null;
 let proofRequestToken = 0;
 let viewerRequestToken = 0;
 let viewerObjectUrl = null;
@@ -249,57 +248,98 @@ export function closeProofViewer() {
   setViewportZoomable(false);
 }
 
-// Fetched live on open rather than kept with the job list — see
-// getSquarecoilProductionFile in Code.js for why. jobKey is a job's job number,
-// so a job with no DESIGN revision (or no PDF on its latest revision) just
-// reports { available: false } and this shows "No File Available". The PDF
-// itself only renders full-screen, on demand, when "View Production File"
-// is tapped — not inline in the (fairly small) job detail panel.
+// Preloaded PDFs keep the job panel responsive. The viewer checks the
+// selected Squarecoil revision before opening a cached copy.
 function renderProofSection(job) {
   const empty = document.getElementById('job-detail-proof-empty');
   const openBtn = document.getElementById('job-detail-proof-open');
 
-  currentProofBytes = null;
   openBtn.hidden = true;
+  openBtn.disabled = false;
   empty.hidden = false;
   empty.textContent = 'Loading production file…';
 
   const token = ++proofRequestToken;
   const cacheKey = productionProofCacheKey(job.jobNum, currentUserId());
-  const downloadProof = async () => {
-    const res = await retryFileRequest(() => fetchProofFile(job.jobNum));
-    if (res && res.error) {
+  const downloadProof = async (previous, revalidate) => {
+    const res = await retryFileRequest(() => fetchProofFile(job.jobNum, {
+      version: previous?.version, revalidate,
+    }));
+    if (res?.error) {
       const error = new Error(res.message || res.error);
-      error.code = res.error === 'forbidden' ? 'forbidden' : 'request_failed';
+      error.code = res.error;
       throw error;
     }
-    if (!res || !res.available || !res.base64) return null;
+    if (res?.unchanged && previous) {
+      return { ...previous, checkedAt: res.checkedAt, stale: !!res.stale };
+    }
+    if (!res?.available || !res.base64) return null;
     const proof = {
       name: res.name || `${job.jobNum}.pdf`,
       mimeType: 'application/pdf',
       bytes: base64ToBytes(res.base64),
+      version: res.version,
+      checkedAt: res.checkedAt,
+      stale: !!res.stale,
     };
     if (!looksLikePdfBytes(proof.bytes)) throw new Error('Invalid PDF response');
     return proof;
   };
-  const repairProof = async () => {
+  const rememberProof = proof => {
+    if (proof.stale) return;
+    cacheProofFile(cacheKey, proof);
+    void storeProof(cacheKey, proof);
+  };
+  const forgetProof = async () => {
     deleteCachedProofFile(cacheKey);
     await deleteStoredProof(cacheKey);
-    const proof = await downloadProof();
+  };
+  const repairProof = async () => {
+    await forgetProof();
+    const proof = await downloadProof(null, true);
     if (!proof) throw new Error('Production file unavailable');
-    await storeProof(cacheKey, proof);
-    cacheProofFile(cacheKey, proof);
-    currentProofBytes = proof.bytes;
+    if (token === proofRequestToken) {
+      rememberProof(proof);
+    }
     return proof;
   };
   const showProof = proof => {
-    currentProofBytes = proof.bytes;
-    cacheProofFile(cacheKey, proof);
     empty.hidden = true;
     openBtn.hidden = false;
     openBtn.dataset.viewerMode = 'preview';
     openBtn.title = 'View the full-quality Production File inside the app';
-    openBtn.onclick = () => openProofViewer(job, currentProofBytes, proof.name, repairProof);
+    openBtn.onclick = async () => {
+      openBtn.disabled = true;
+      empty.hidden = false;
+      empty.textContent = 'Checking SquareCoil for the latest file…';
+      try {
+        const latest = await downloadProof(proof, true);
+        if (token !== proofRequestToken) return;
+        if (!latest) {
+          await forgetProof();
+          if (token !== proofRequestToken) return;
+          openBtn.hidden = true;
+          empty.textContent = 'No File Available';
+          return;
+        }
+        rememberProof(latest);
+        showProof(latest);
+        const checked = latest.checkedAt ? new Date(latest.checkedAt).toLocaleString() : 'unknown';
+        const title = latest.stale ? `${job.title} (cached PDF, checked ${checked})` : job.title;
+        openProofViewer(job, latest.bytes, latest.name, repairProof, title);
+      } catch (err) {
+        if (token !== proofRequestToken) return;
+        const accessDenied = ['forbidden', 'unauthorized', 'squarecoil_access'].includes(err.code);
+        if (accessDenied) {
+          openBtn.hidden = true;
+          await forgetProof();
+          if (token !== proofRequestToken) return;
+        }
+        empty.textContent = accessDenied ? 'Access denied to this production file' : 'Could not verify the latest production file';
+      } finally {
+        if (token === proofRequestToken) openBtn.disabled = false;
+      }
+    };
   };
   const cached = getCachedProofFile(cacheKey);
   if (cached) {
@@ -311,7 +351,7 @@ function renderProofSection(job) {
     .then(stored => {
       if (stored) return stored;
       return downloadProof().then(proof => {
-        if (proof) storeProof(cacheKey, proof);
+        if (proof && token === proofRequestToken) rememberProof(proof);
         return proof;
       });
     })
@@ -325,7 +365,7 @@ function renderProofSection(job) {
     })
     .catch(err => {
       if (token !== proofRequestToken) return;
-      empty.textContent = err && err.code === 'forbidden'
+      empty.textContent = ['forbidden', 'unauthorized', 'squarecoil_access'].includes(err?.code)
         ? 'Access denied to this production file'
         : 'Could not load production file';
     });
@@ -698,6 +738,5 @@ export function closeJobDetail() {
   setHeaderDimmed(false);
   proofRequestToken++; // invalidate any in-flight proof fetch
   activeJobKey = null;
-  currentProofBytes = null;
   closeProofViewer();
 }

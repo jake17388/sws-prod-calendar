@@ -65,7 +65,7 @@ test('the PDF engine is self-hosted and Production Files stay in the zoomable in
   assert.doesNotMatch(html, /proof-viewer-open-original/);
   assert.doesNotMatch(jobDetailSource, /openOriginalPdf/);
   assert.doesNotMatch(jobDetailSource, /dataset\.viewerMode\s*=\s*['"]original/);
-  assert.match(jobDetailSource, /openBtn\.onclick\s*=\s*\(\)\s*=>\s*openProofViewer/);
+  assert.match(jobDetailSource, /openBtn\.onclick\s*=\s*async\s*\(\)\s*=>\s*\{[\s\S]*?await downloadProof\(proof, true\)[\s\S]*?openProofViewer\(job, latest\.bytes/);
   assert.match(buildSource, /'vendor'/);
 });
 
@@ -113,7 +113,7 @@ test('proof errors distinguish denied access from a genuinely missing file', asy
   const fs = await import('node:fs/promises');
   const componentSource = await fs.readFile(new URL('../js/components/jobDetail.js', import.meta.url), 'utf8');
 
-  assert.match(componentSource, /res\.error\s*===\s*'forbidden'/);
+  assert.match(componentSource, /\['forbidden', 'unauthorized', 'squarecoil_access'\]\.includes\(err\??\.code\)/);
   assert.match(componentSource, /Access denied to this production file/);
   assert.match(componentSource, /Could not load production file/);
 });

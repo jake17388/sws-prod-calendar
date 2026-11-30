@@ -13,10 +13,13 @@ function setHint(text) {
 function renderStatus(status) {
   const connected = !!status.connected;
   const statusText = document.getElementById('squarecoil-status-text');
-  statusText.textContent = connected ? 'Connected' : 'Not configured';
+  statusText.textContent = status.apiStatus === 'read' ? 'Connected (read-only API)'
+    : connected ? 'Connected (legacy PDF lookup)' : 'Not connected';
   statusText.classList.toggle('connected', connected);
   document.getElementById('squarecoil-refresh-btn').hidden = !connected;
-  if (!connected) setHint('Add SQUARECOIL_USERNAME and SQUARECOIL_PASSWORD in Apps Script properties.');
+  if (status.apiStatus === 'missing') setHint('Add SQUARECOIL_API_KEY in Apps Script properties to enable read-only API downloads.');
+  if (status.apiStatus === 'access') setHint('SquareCoil rejected the key. Production Files require a key with Read access.');
+  if (status.apiStatus === 'unavailable') setHint('Could not verify the SquareCoil API key.');
 }
 
 export function refreshSquarecoilSettingsUI() {

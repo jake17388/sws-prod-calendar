@@ -79,14 +79,18 @@ async function preloadProofTargets(targets, options, concurrency) {
         for (let attempt = 1; attempt <= 2 && !proof; attempt++) {
           try {
             const response = await fetchProof(job.jobNum);
+            if (response?.error) throw new Error(response.message || response.error);
             if (!response || !response.available || !response.base64) {
               unavailable = true;
               break;
             }
+            if (response.stale) break;
             const candidate = {
               name: response.name || `${job.jobNum}.pdf`,
               mimeType: 'application/pdf',
               bytes: base64ToBytes(response.base64),
+              version: response.version,
+              checkedAt: response.checkedAt,
             };
             if (await validateProof(candidate)) proof = candidate;
             else lastError = new Error('Invalid PDF data');

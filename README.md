@@ -145,11 +145,15 @@ department. Older records created before archive snapshots were introduced
 remain searchable by their job number and saved history. There is no automatic
 purge.
 
-The job screen uses the PDF on the newest Squarecoil DESIGN revision as the
-**Production File**. Squarecoil credentials are stored only in Apps Script
-Script Properties as `SQUARECOIL_USERNAME` and `SQUARECOIL_PASSWORD`. Active
-jobs are refreshed into the shared Drive cache every six hours, with a live
-lookup fallback for uncached jobs. Admins,
+The job screen uses the production PDF on the newest SquareCoil design order.
+To enable API downloads, create a SquareCoil key with **Read** access and set
+`SQUARECOIL_API_KEY` in Apps Script Script Properties. The backend verifies
+the key is read-only before requesting project data. With no API key, the app
+uses the legacy PDF lookup. The legacy credentials are also used by the Other
+Production queue and the job selector. Scheduled refreshes warm the Drive
+cache every six hours, and the viewer checks for a newer file each time it
+opens. If SquareCoil is temporarily unavailable, the viewer identifies the
+last verified cached copy and when it was checked. Admins,
 Managers, and Viewers can add up to 50 additional project files (8 MB each) by
 choosing or dragging them into the project. Everyone who can view the project
 can download those files and see who added each one and when. Only Admins can
@@ -159,8 +163,8 @@ After each fresh job-list load, the browser preloads the complete original
 Production Files for jobs due in the current and following
 Sunday-through-Saturday weeks. After a short stagger, current-week downloads
 run two at a time; following-week downloads begin only after those finish and
-run one at a time. **View Production File** always opens the cached original in
-the app's full-screen viewer. Files stay in browser disk cache for six hours,
+run one at a time. **View Production File** opens the original in the app's
+full-screen viewer. Files stay in browser disk cache for six hours,
 while only an opened file is promoted into the small in-memory viewer cache.
 Expired files are removed automatically so iPads do not retain an ever-growing
 collection.

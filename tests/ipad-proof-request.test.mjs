@@ -39,8 +39,8 @@ test('the freshness service worker leaves cross-origin Apps Script responses alo
 test('production files use the proven iPad write transport without showing global save state', () => {
   const api = fs.readFileSync(path.join(root, 'js/api.js'), 'utf8');
 
-  assert.match(api, /fetchProofFile\s*=\s*jobNum\s*=>\s*scriptPost\(\{\s*action:\s*'getProofFile',\s*jobNum\s*\},\s*\{\s*tracksPendingWrite:\s*false\s*\}\)/);
-  assert.doesNotMatch(api, /fetchProofFile\s*=\s*jobNum\s*=>\s*scriptGet/);
+  assert.match(api, /fetchProofFile\s*=.*\n\s*scriptPost\(\{\s*action:\s*'getProofFile',\s*jobNum,\s*revalidate:\s*options\.revalidate,\s*version:\s*options\.version,\s*\},\s*\{\s*tracksPendingWrite:\s*false\s*\}\)/);
+  assert.doesNotMatch(api, /fetchProofFile\s*=.*\s*scriptGet/);
 });
 
 test('installed iPads use an opaque status bar and an unblurred safe-area-aware job panel', () => {

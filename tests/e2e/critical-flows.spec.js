@@ -28,7 +28,7 @@ function onePagePdfBase64() {
   return Buffer.from(pdf).toString('base64');
 }
 
-async function mockBackend(page, { mustChangePin = false, department = 'Admin', user = 'Test User', productionPdf = null, productionFileError = null, expectedPin = null, jobDueDate = null, jobTimeDelayMs = 0, jobTimeDeleteDelayMs = 0, costingButtonsDelayMs = 0, jobTitle = null, jobDepartments = null, jobDepartmentChecklists = null, currentDepartments = null, departmentSaveDelayMs = 0, departmentConflictOnce = false, jobTimeEntries = null, filterJobTimeByDate = false, otherProductionJob = null } = {}) {
+async function mockBackend(page, { mustChangePin = false, department = 'Admin', user = 'Test User', productionPdf = null, productionFileResponse = null, productionFileError = null, expectedPin = null, jobDueDate = null, jobTimeDelayMs = 0, jobTimeDeleteDelayMs = 0, costingButtonsDelayMs = 0, jobTitle = null, jobDepartments = null, jobDepartmentChecklists = null, currentDepartments = null, departmentSaveDelayMs = 0, departmentConflictOnce = false, jobTimeEntries = null, filterJobTimeByDate = false, otherProductionJob = null } = {}) {
   let currentJob = { ...structuredClone(job), ...(jobDueDate ? { dueDate: jobDueDate } : {}), ...(jobTitle ? { title: jobTitle } : {}) };
   if (['Manufacturing', 'Graphics', 'Routing', 'Paint', 'Letters', 'Assembly'].includes(department)) {
     currentJob = {
@@ -114,7 +114,7 @@ async function mockBackend(page, { mustChangePin = false, department = 'Admin', 
       savedJobs = exists ? savedJobs.filter(item => item.jobNum !== payload.jobNum) : savedJobs.concat({ jobNum: payload.jobNum, jobName: payload.jobName });
       body = { success: true, saved: !exists, savedJobs };
     } else if (action === 'getProofFile') {
-      body = productionFileError || (productionPdf
+      body = productionFileResponse?.(payload) || productionFileError || (productionPdf
         ? { available: true, name: '260001-production.pdf', base64: productionPdf }
         : { available: false });
     } else if (action === 'getAdditionalFile') {
@@ -347,6 +347,33 @@ test('a current-week Production File opens full quality and zooms inside the app
   await expect(page.locator('.proof-viewer-page')).toBeVisible();
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect(page.locator('#proof-viewer-zoom-label')).toHaveText('125%');
+});
+
+test('View Production File rechecks a preloaded revision and labels an outage fallback', async ({ page }) => {
+  const requests = [];
+  let outage = false;
+  const base64 = onePagePdfBase64();
+  const checkedAt = '2026-11-30T16:00:00.000Z';
+  await mockBackend(page, {
+    productionFileResponse(payload) {
+      if (!payload.revalidate) return { available: true, version: 'old', base64, checkedAt };
+      requests.push(payload.version);
+      return outage
+        ? { available: true, unchanged: true, stale: true, checkedAt }
+        : { available: true, version: 'new', base64, checkedAt };
+    },
+  });
+  await login(page);
+  await page.getByRole('button', { name: /Open 260001/ }).click();
+  const view = page.getByRole('button', { name: 'View Production File' });
+  await view.click();
+  await expect(page.locator('.proof-viewer-page')).toBeVisible();
+  expect(requests).toEqual(['old']);
+  await page.locator('#proof-viewer-close').click();
+  outage = true;
+  await view.click();
+  await expect(page.locator('#proof-viewer-title')).toContainText('cached PDF, checked');
+  expect(requests).toEqual(['old', 'new']);
 });
 
 test('a Production File three weeks out uses the same in-app source-quality viewer', async ({ page }) => {

@@ -16,6 +16,128 @@ function isSquarecoilConfigured_() {
   return !!(credentials.username && credentials.password);
 }
 
+const SQUARECOIL_API_BASE_URL = 'https://app.squarecoil.com/api';
+const SQUARECOIL_API_KEY_PROPERTY = 'SQUARECOIL_API_KEY';
+
+function squarecoilApiKey_() {
+  return String(PropertiesService.getScriptProperties().getProperty(SQUARECOIL_API_KEY_PROPERTY) || '').trim();
+}
+
+function squarecoilApiError_(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function squarecoilReadApi_(key) {
+  const get = path => {
+    let response;
+    try {
+      response = UrlFetchApp.fetch(SQUARECOIL_API_BASE_URL + path, {
+        method: 'get',
+        headers: { Authorization: 'Bearer ' + key, Accept: 'application/json' },
+        followRedirects: false,
+        muteHttpExceptions: true,
+      });
+    } catch (err) {
+      throw squarecoilApiError_('Could not reach the Squarecoil API', 503);
+    }
+    const status = response.getResponseCode();
+    if (status !== 200) throw squarecoilApiError_('Squarecoil API returned HTTP ' + status, status);
+    try {
+      return JSON.parse(response.getContentText());
+    } catch (err) {
+      throw squarecoilApiError_('Squarecoil API returned an invalid response', 502);
+    }
+  };
+
+  const identity = get('/api-key');
+  if (!identity || !identity.key || identity.key.access !== 'read') {
+    throw squarecoilApiError_('Production Files require a Squarecoil key with Read access', 403);
+  }
+  return get;
+}
+
+function squarecoilApiList_(payload, field) {
+  if (!payload || !Array.isArray(payload[field])) {
+    throw squarecoilApiError_('Squarecoil API response is missing ' + field, 502);
+  }
+  return payload[field];
+}
+
+function squarecoilApiResolveFile_(jobNum, get) {
+  const project = squarecoilApiList_(get('/projects?q=' + encodeURIComponent(jobNum)), 'projects')
+    .filter(row => String(row.displayId) === jobNum);
+  if (project.length > 1) throw squarecoilApiError_('Squarecoil returned duplicate project numbers', 409);
+  if (!project.length) return null;
+  if (!project[0].id) throw squarecoilApiError_('Squarecoil returned a project without an ID', 502);
+
+  const projectPath = '/projects/' + encodeURIComponent(project[0].id);
+  const designPath = projectPath + '/design-orders';
+  const revisions = squarecoilApiList_(get(designPath), 'designOrders');
+  const numberPattern = new RegExp('^' + jobNum + '-D?(\\d+)$', 'i');
+  const numbered = revisions.map(order => ({
+    order,
+    number: Number((String(order.displayId).match(numberPattern) || [])[1]),
+  }));
+  if (numbered.some(item => !Number.isSafeInteger(item.number))) {
+    throw squarecoilApiError_('Squarecoil returned an unrecognized design order number', 409);
+  }
+  numbered.sort((a, b) => b.number - a.number);
+  const latest = numbered[0] && numbered[0].order;
+  if (!latest || latest.status === 'do_not_use') return null;
+  if (!latest.id || numbered[1]?.number === numbered[0].number) {
+    throw squarecoilApiError_('Squarecoil did not identify a unique latest design order', 409);
+  }
+  const documentsPath = designPath + '/' + encodeURIComponent(latest.id) + '/documents';
+  const pdfs = squarecoilApiList_(get(documentsPath), 'documents').filter(file =>
+    file.id && file.scopeId == null && (file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.name || ''))
+    && (file.designType === 'artwork' || !file.designType)
+  );
+  const file = pdfs.find(row => /(?:^|[_. -])prod(?:uction)?(?=[_. -]|$)/i.test(row.name || ''))
+    || pdfs.find(row => row.designType === 'artwork')
+    || (pdfs.length === 1 ? pdfs[0] : null);
+  if (!file) return null;
+  return {
+    jobNum,
+    designId: String(latest.id),
+    designNumber: String(latest.displayId),
+    fileId: 'api:' + file.id + ':' + (file.createdAt || ''),
+    fileName: file.name || jobNum + '.pdf',
+    downloadPath: documentsPath + '/' + encodeURIComponent(file.id) + '/download',
+  };
+}
+
+function squarecoilApiDownload_(resolved, get) {
+  const link = get(resolved.downloadPath);
+  if (!link || !/^https:\/\/[a-z0-9.-]+\//i.test(link.url || '')) {
+    throw squarecoilApiError_('Squarecoil did not provide a secure PDF download link', 502);
+  }
+  let response;
+  try {
+    response = UrlFetchApp.fetch(link.url, { method: 'get', followRedirects: false, muteHttpExceptions: true });
+  } catch (err) {
+    throw squarecoilApiError_('Could not reach the Squarecoil PDF download', 503);
+  }
+  if (response.getResponseCode() !== 200) {
+    throw squarecoilApiError_('Squarecoil PDF download failed', 502);
+  }
+  const blob = response.getBlob();
+  if (!squarecoilLooksLikePdf_(blob.getBytes())) throw squarecoilApiError_('Squarecoil returned an invalid PDF', 502);
+  return blob;
+}
+
+function squarecoilApiConnectionStatus_() {
+  const key = squarecoilApiKey_();
+  if (!key) return { connected: isSquarecoilConfigured_(), apiStatus: 'missing' };
+  try {
+    squarecoilReadApi_(key);
+    return { connected: true, apiStatus: 'read' };
+  } catch (err) {
+    return { connected: false, apiStatus: err.status === 403 ? 'access' : 'unavailable' };
+  }
+}
+
 function squarecoilResponseHeader_(response, name) {
   const headers = response.getAllHeaders ? response.getAllHeaders() : response.getHeaders();
   const wanted = String(name).toLowerCase();
@@ -961,15 +1083,144 @@ function cacheSquarecoilFile_(resolved, blob) {
   return driveFileId;
 }
 
-function refreshSquarecoilProductionFiles() {
-  const credentials = squarecoilCredentials_();
-  if (!credentials.username || !credentials.password) throw new Error('Squarecoil credentials are not configured');
+function saveSquarecoilApiCache_(jobNum, resolved, blob, startedAt) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const sheet = getSquarecoilFilesSheet_();
+    const previous = squarecoilCacheRows_(sheet)[jobNum];
+    if (previous && Date.parse(previous.values[5]) > startedAt) return;
+    const oldDriveId = previous && String(previous.values[6] || '');
+    if (resolved && !blob && (!oldDriveId || String(previous.values[3]) !== resolved.fileId)) return;
+    const checkedAt = new Date(startedAt).toISOString();
+    let driveId = oldDriveId;
+    if (blob) driveId = getProductionFileCacheFolder_().createFile(blob.setName(jobNum + '.pdf')).getId();
+    if (!resolved) driveId = '';
+    const values = resolved
+      ? [jobNum, resolved.designId, resolved.designNumber, resolved.fileId, resolved.fileName, checkedAt, driveId]
+      : [jobNum, '', '', '', '', checkedAt, ''];
+    try {
+      writeSquarecoilCacheRow_(sheet, previous && previous.rowIndex, values);
+      SpreadsheetApp.flush();
+    } catch (err) {
+      if (blob) trashDriveFile_(driveId);
+      throw err;
+    }
+    if (oldDriveId && oldDriveId !== driveId) trashDriveFile_(oldDriveId);
+  } finally {
+    lock.releaseLock();
+  }
+}
 
+function squarecoilApiProof_(jobNum, options, get, cached) {
+  const startedAt = Date.now();
+  const resolved = squarecoilApiResolveFile_(jobNum, get);
+  let blob = null;
+  if (resolved) {
+    if (options.version === resolved.fileId) {
+      return { available: true, unchanged: true, version: resolved.fileId, checkedAt: new Date(startedAt).toISOString() };
+    }
+    if (cached && cached.fileId === resolved.fileId && cached.driveFileId) {
+      blob = squarecoilCachedPdfBlob_(cached);
+    }
+    const downloaded = !blob;
+    if (downloaded) blob = squarecoilApiDownload_(resolved, get);
+    try {
+      saveSquarecoilApiCache_(jobNum, resolved, downloaded ? blob : null, startedAt);
+    } catch (err) {
+      console.warn('Could not save the Squarecoil Production File cache for %s', jobNum);
+    }
+  } else {
+    if (cached) saveSquarecoilApiCache_(jobNum, null, null, startedAt);
+    return { available: false };
+  }
+  return squarecoilApiProofResponse_(blob, resolved.fileName, resolved.fileId, new Date(startedAt).toISOString());
+}
+
+function squarecoilCachedPdfBlob_(cached) {
+  try {
+    const blob = DriveApp.getFileById(cached.driveFileId).getBlob();
+    return squarecoilLooksLikePdf_(blob.getBytes()) ? blob : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function squarecoilApiProofResponse_(blob, name, version, checkedAt) {
+  return { available: true, name, version, checkedAt, base64: Utilities.base64Encode(blob.getBytes()) };
+}
+
+function getSquarecoilApiProductionFile_(jobNum, options, key) {
+  let cached = null;
+  try {
+    const get = squarecoilReadApi_(key);
+    cached = getCachedSquarecoilFile_(jobNum);
+    if (!options.revalidate && cached && cached.fileId.indexOf('api:') === 0 && cached.driveFileId
+        && Date.now() - Date.parse(cached.checkedAt) < SQUARECOIL_FILES_REFRESH_HOURS * 3600000) {
+      const blob = squarecoilCachedPdfBlob_(cached);
+      if (blob) return squarecoilApiProofResponse_(blob, cached.name, cached.fileId, cached.checkedAt);
+    }
+    return squarecoilApiProof_(jobNum, options, get, cached);
+  } catch (err) {
+    if ([401, 402, 403].indexOf(err.status) !== -1) {
+      return { error: 'squarecoil_access', message: 'Squarecoil Production Files access is unavailable' };
+    }
+    if (err.status === 429 || err.status >= 500) {
+      if (!cached) {
+        try { cached = getCachedSquarecoilFile_(jobNum); } catch (cacheError) { /* no fallback */ }
+      }
+      if (cached && cached.fileId.indexOf('api:') === 0 && cached.driveFileId) {
+        if (options.version === cached.fileId) {
+          return { available: true, unchanged: true, stale: true, checkedAt: cached.checkedAt };
+        }
+        const blob = squarecoilCachedPdfBlob_(cached);
+        if (blob) return Object.assign(
+          squarecoilApiProofResponse_(blob, cached.name, cached.fileId, cached.checkedAt), { stale: true }
+        );
+      }
+    }
+    console.warn('Squarecoil API Production File check failed for %s (HTTP %s)', jobNum, err.status || 'unavailable');
+    return { error: 'squarecoil_unavailable', message: 'Could not verify the Production File in Squarecoil' };
+  }
+}
+
+function refreshSquarecoilApiProductionFiles_(jobNums, key) {
+  const get = squarecoilReadApi_(key);
+  const previous = squarecoilCacheRows_(getSquarecoilFilesSheet_());
+  const summary = { success: true, checked: jobNums.length, refreshed: 0, unavailable: 0, failed: 0 };
+  for (let index = 0; index < jobNums.length; index++) {
+    const jobNum = jobNums[index];
+    const startedAt = Date.now();
+    try {
+      const resolved = squarecoilApiResolveFile_(jobNum, get);
+      const row = previous[jobNum];
+      if (!resolved) {
+        if (row && row.values[3]) saveSquarecoilApiCache_(jobNum, null, null, startedAt);
+        summary.unavailable++;
+        continue;
+      }
+      const unchanged = row && resolved.fileId === String(row.values[3]) && row.values[6];
+      const blob = unchanged ? null : squarecoilApiDownload_(resolved, get);
+      saveSquarecoilApiCache_(jobNum, resolved, blob, startedAt);
+      summary.refreshed++;
+    } catch (err) {
+      if ([401, 402, 403, 429].indexOf(err.status) !== -1) throw err;
+      summary.failed++;
+    }
+  }
+  return summary;
+}
+
+function refreshSquarecoilProductionFiles() {
+  const apiKey = squarecoilApiKey_();
   const range = defaultCalendarWindow();
   const tracking = getAllTracking();
   const jobNums = Array.from(new Set(getCalendarJobs(range.start, range.end)
     .filter(job => !(tracking[job.jobNum] && tracking[job.jobNum].completed))
     .map(job => String(job.jobNum))));
+  if (apiKey) return refreshSquarecoilApiProductionFiles_(jobNums.filter(jobNum => /^\d{5,6}$/.test(jobNum)), apiKey);
+  const credentials = squarecoilCredentials_();
+  if (!credentials.username || !credentials.password) throw new Error('Squarecoil credentials are not configured');
   const cookie = squarecoilLogin_(credentials.username, credentials.password);
   const resolvedByJob = squarecoilResolveFilesBatch_(jobNums, cookie);
   const sheet = getSquarecoilFilesSheet_();
@@ -1052,7 +1303,12 @@ function evictSquarecoilFileCache(jobNum) {
   sheet.getRange(row.rowIndex, 7).setValue('');
 }
 
-function getSquarecoilProductionFile(jobNum) {
+function getSquarecoilProductionFile(jobNum, options) {
+  const apiKey = squarecoilApiKey_();
+  if (apiKey) {
+    if (!/^\d{5,6}$/.test(String(jobNum))) return { available: false };
+    return getSquarecoilApiProductionFile_(String(jobNum), options || {}, apiKey);
+  }
   if (!jobNum || !isSquarecoilConfigured_()) return { available: false };
   let cached = null;
   try { cached = getCachedSquarecoilFile_(jobNum); } catch (err) {
