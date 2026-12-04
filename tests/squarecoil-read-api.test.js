@@ -12,11 +12,13 @@ const current = { id: 'current', displayId: '251785-D11' };
 const route = project + '/current/documents';
 const production = { id: 'production', name: 'shop.pdf', mimeType: 'application/pdf', designType: 'artwork', scopeId: null, createdAt: '2026-11-29' };
 
-function loadApi(routes, access = 'read') {
+function loadApi(routes, access = 'read', properties = { SQUARECOIL_API_KEY: 'test-key' }) {
   const calls = [];
+  const cache = new Map();
   const context = vm.createContext({
     console: { warn() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: key => key === 'SQUARECOIL_API_KEY' ? 'test-key' : null }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: key => properties[key] || null }) },
+    CacheService: { getScriptCache: () => cache },
     Utilities: { base64Encode: bytes => Buffer.from(bytes).toString('base64') },
     UrlFetchApp: { fetch(url, options) {
       calls.push({ url, method: options.method, authorization: options.headers?.Authorization });
@@ -32,8 +34,44 @@ function loadApi(routes, access = 'read') {
   vm.runInContext(source, context);
   context.getCachedSquarecoilFile_ = () => null;
   context.saveSquarecoilApiCache_ = () => {};
-  return { context, calls };
+  cache.put = (key, value) => cache.set(key, value);
+  return { context, calls, cache };
 }
+
+const lookupUrl = api + '/projects?q=261446';
+
+test('Assembly can look up an exact SquareCoil job and start its timer using only the read API', () => {
+  const name = 'Western Pine Development - Forge Wellness & Recovery';
+  const { context, calls, cache } = loadApi({
+    [lookupUrl]: { projects: [{ displayId: '2614460', name: 'Wrong project' }, { id: 'project-a', displayId: 261446, name }] },
+  });
+  cache.set('squarecoil_job_261446', JSON.stringify({ success: true, found: false }));
+  context.resolveActor = () => ({ department: 'Assembly' });
+  context.json = value => value;
+  const result = context.routeGet({ parameter: { action: 'lookupSquarecoilJob', jobNum: '261446', token: 'session' } });
+  assert.equal(result.success, true);
+  assert.equal(result.job.jobNum, '261446');
+  assert.equal(result.job.name, name);
+  assert.equal(context.resolveJobTimeItem_({ department: 'Assembly' }, { jobNum: '261446', source: 'other' }).jobName, name);
+  assert.deepEqual(calls.map(call => call.url), [api + '/api-key', lookupUrl]);
+});
+
+test('job lookup distinguishes a missing project, access issues, and temporary failures', () => {
+  const upstream = { [lookupUrl]: { status: 401 } };
+  const { context, calls } = loadApi(upstream);
+  const lookup = () => context.lookupSquarecoilJob_('261446');
+  assert.match(lookup().error, /contact an admin/i);
+  upstream[lookupUrl] = { status: 503 };
+  assert.match(lookup().error, /temporarily unavailable/i);
+  upstream[lookupUrl] = { projects: [{ id: 'project-a', displayId: '261446' }] };
+  assert.equal(lookup().success, false);
+  upstream[lookupUrl] = { projects: [] };
+  const missing = lookup();
+  assert.equal(missing.success, true);
+  assert.equal(missing.found, false);
+  assert.match(missing.error, /no Squarecoil job/i);
+  assert.ok(calls.every(call => call.url.startsWith(api)));
+});
 
 function routes(documents = [production]) {
   return {
