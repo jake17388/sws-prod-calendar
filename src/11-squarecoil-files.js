@@ -65,14 +65,19 @@ function squarecoilApiList_(payload, field) {
   return payload[field];
 }
 
-function squarecoilApiResolveFile_(jobNum, get) {
-  const project = squarecoilApiList_(get('/projects?q=' + encodeURIComponent(jobNum)), 'projects')
+function squarecoilApiFindProject_(jobNum, get) {
+  const matches = squarecoilApiList_(get('/projects?q=' + encodeURIComponent(jobNum)), 'projects')
     .filter(row => String(row.displayId) === jobNum);
-  if (project.length > 1) throw squarecoilApiError_('Squarecoil returned duplicate project numbers', 409);
-  if (!project.length) return null;
-  if (!project[0].id) throw squarecoilApiError_('Squarecoil returned a project without an ID', 502);
+  if (matches.length > 1) throw squarecoilApiError_('Squarecoil returned duplicate project numbers', 409);
+  return matches[0] || null;
+}
 
-  const projectPath = '/projects/' + encodeURIComponent(project[0].id);
+function squarecoilApiResolveFile_(jobNum, get) {
+  const project = squarecoilApiFindProject_(jobNum, get);
+  if (!project) return null;
+  if (!project.id) throw squarecoilApiError_('Squarecoil returned a project without an ID', 502);
+
+  const projectPath = '/projects/' + encodeURIComponent(project.id);
   const designPath = projectPath + '/design-orders';
   const revisions = squarecoilApiList_(get(designPath), 'designOrders');
   const numberPattern = new RegExp('^' + jobNum + '-D?(\\d+)$', 'i');
@@ -685,30 +690,47 @@ function squarecoilFindProjectName_(html, jobNum) {
 function lookupSquarecoilJob_(jobNum) {
   const value = String(jobNum || '').trim();
   if (!validJobKey(value)) return { success: false, found: false, error: 'Enter a valid five- or six-digit job number' };
-  if (!isSquarecoilConfigured_()) return { success: false, found: false, error: 'Squarecoil is not configured' };
+  const key = squarecoilApiKey_();
+  const credentials = key ? null : squarecoilCredentials_();
+  const accessError = 'SquareCoil job lookup needs a working connection. Contact an admin.';
+  if (credentials && (!credentials.username || !credentials.password)) {
+    return { success: false, found: false, error: accessError };
+  }
 
   const cache = CacheService.getScriptCache();
-  const cacheKey = 'squarecoil_job_' + value;
+  const cacheKey = (key ? 'squarecoil_api_job_' : 'squarecoil_job_') + value;
   const cached = cache.get(cacheKey);
   if (cached) {
     try { return JSON.parse(cached); } catch (err) { /* fetch fresh below */ }
   }
 
   try {
-    const credentials = squarecoilCredentials_();
-    const cookie = squarecoilLogin_(credentials.username, credentials.password);
-    const response = squarecoilGet_('project.php?id=' + value, cookie);
-    const name = response.getResponseCode() === 200
-      ? squarecoilFindProjectName_(response.getContentText(), value)
-      : '';
+    let name = '';
+    if (key) {
+      const project = squarecoilApiFindProject_(value, squarecoilReadApi_(key));
+      if (project) {
+        name = typeof project.name === 'string' ? project.name.trim() : '';
+        if (!validText(name, 300)) throw squarecoilApiError_('Squarecoil returned an invalid project name', 502);
+      }
+    } else {
+      const cookie = squarecoilLogin_(credentials.username, credentials.password);
+      const response = squarecoilGet_('project.php?id=' + value, cookie);
+      const status = response.getResponseCode();
+      if (status !== 200 && status !== 404) throw squarecoilApiError_('Squarecoil project request failed', status);
+      if (status === 200) name = squarecoilFindProjectName_(response.getContentText(), value);
+    }
     const result = name
       ? { success: true, found: true, job: { jobNum: value, name } }
       : { success: true, found: false, error: 'No Squarecoil job was found with that number' };
     cache.put(cacheKey, JSON.stringify(result), name ? 21600 : 300);
     return result;
   } catch (err) {
-    console.warn('Squarecoil job metadata lookup failed for %s: %s', value, err && err.message);
-    return { success: false, found: false, error: 'Could not reach Squarecoil — try again' };
+    const status = err && err.status;
+    console.warn('Squarecoil job metadata lookup failed for %s (%s, status %s)', value, key ? 'API' : 'legacy', status || 'unavailable');
+    const error = status === 401 || status === 403
+      ? accessError
+      : 'SquareCoil job lookup is temporarily unavailable. Try again.';
+    return { success: false, found: false, error };
   }
 }
 

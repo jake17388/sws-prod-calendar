@@ -150,8 +150,9 @@ To enable API downloads, create a SquareCoil key with **Read** access. A calenda
 Admin can save it under Settings → Squarecoil Integration → Set read-only API
 key. The backend verifies the key and stores it as `SQUARECOIL_API_KEY` in
 Apps Script Script Properties. With no API key, the app
-uses the legacy PDF lookup. The legacy credentials are also used by the Other
-Production queue and the job selector. Scheduled refreshes warm the Drive
+uses the legacy PDF lookup. The Job Selector also uses the read-only API when
+the key is configured. The Other Production queue still uses the legacy
+credentials. Scheduled refreshes warm the Drive
 cache every six hours, and the viewer checks for a newer file each time it
 opens. If SquareCoil is temporarily unavailable, the viewer identifies the
 last verified cached copy and when it was checked. Admins,

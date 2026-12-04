@@ -40,7 +40,7 @@ function loadApi(routes, access = 'read', properties = { SQUARECOIL_API_KEY: 'te
 
 const lookupUrl = api + '/projects?q=261446';
 
-test('Assembly can look up an exact SquareCoil job and start its timer using only the read API', () => {
+test('Assembly can look up an exact SquareCoil job and resolve timer selections using only the read API', () => {
   const name = 'Western Pine Development - Forge Wellness & Recovery';
   const { context, calls, cache } = loadApi({
     [lookupUrl]: { projects: [{ displayId: '2614460', name: 'Wrong project' }, { id: 'project-a', displayId: 261446, name }] },
@@ -52,7 +52,9 @@ test('Assembly can look up an exact SquareCoil job and start its timer using onl
   assert.equal(result.success, true);
   assert.equal(result.job.jobNum, '261446');
   assert.equal(result.job.name, name);
-  assert.equal(context.resolveJobTimeItem_({ department: 'Assembly' }, { jobNum: '261446', source: 'other' }).jobName, name);
+  for (const source of ['other', 'saved']) {
+    assert.equal(context.resolveJobTimeSelection_({ department: 'Assembly' }, { jobNum: '261446', source }).jobName, name);
+  }
   assert.deepEqual(calls.map(call => call.url), [api + '/api-key', lookupUrl]);
 });
 
