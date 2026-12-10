@@ -83,25 +83,19 @@ function getProductionJobs(e, actor) {
     job.updatedAt = t.updatedAt || '';
   });
 
-  let statusJobs = [];
   let statusSnapshot = null;
-  if (actor && canViewOtherProduction(actor.department)) {
+  const department = actor && actor.department;
+  if (canViewFullProductionCalendar(department)) {
     statusSnapshot = squarecoilProductionStatusJobs_();
-    statusJobs = statusSnapshot.jobs;
+    const statusJobs = canViewOtherProduction(department)
+      ? statusSnapshot.jobs
+      : statusSnapshot.jobs.filter(job => (trackingForJobKey_(tracking, job.jobNum) || {}).dueOverride);
     jobs = mergeProductionStatusJobs_(jobs, statusJobs, tracking);
   }
 
-  // Production-department users (Manufacturing, Graphics, etc.) see every
-  // job their department is ever assigned to, whether or not it's
-  // currently their turn — including once they've finished their own
-  // tasks, and even after the whole job is marked complete, so a job never
-  // disappears out from under them. (This used to filter on
-  // currentDepartments instead, which meant a job vanished the moment
-  // their department's last task was checked off.) Everyone else (Admin,
-  // Manager, Viewer) sees the full list regardless, including unassigned
-  // jobs.
-  if (actor && JOB_DEPARTMENTS.indexOf(actor.department) !== -1) {
-    jobs = jobs.filter(job => job.departments.indexOf(actor.department) !== -1);
+  // Assignment-based calendars include jobs after the department finishes its tasks.
+  if (JOB_DEPARTMENTS.includes(department) && !canViewFullProductionCalendar(department)) {
+    jobs = jobs.filter(job => job.departments.includes(department));
   }
 
   return { jobs, timestamp: new Date().toISOString(), fetchedFrom: formatDate(start), fetchedTo: formatDate(end), version: productionJobsVersion_(actor, statusSnapshot) };
@@ -153,7 +147,7 @@ function productionStatusVersion_(statusJobs) {
 }
 
 function productionJobsVersion_(actor, loadedStatusSnapshot) {
-  if (!actor || !canViewOtherProduction(actor.department)) return getTrackingVersion();
+  if (!actor || !canViewFullProductionCalendar(actor.department)) return getTrackingVersion();
   const snapshot = loadedStatusSnapshot || squarecoilProductionStatusJobs_();
   return String(getTrackingVersion()) + ':' + snapshot.version;
 }

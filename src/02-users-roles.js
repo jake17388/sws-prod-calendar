@@ -85,6 +85,10 @@ function canViewOtherProduction(department) {
   return department === 'Admin' || department === 'Manager' || department === 'Viewer';
 }
 
+function canViewFullProductionCalendar(department) {
+  return department === 'Routing' || department === 'Graphics' || canViewOtherProduction(department);
+}
+
 // Which Squarecoil statuses feed that queue is an Admin-only setting: it
 // changes what every Manager and Viewer sees, so it sits alongside
 // canEditDueDates rather than with the broader management permissions.

@@ -201,12 +201,14 @@ let proofPreloadTimer = null;
 
 function queueTwoWeekProofPreload(jobs) {
   if (proofPreloadTimer) clearTimeout(proofPreloadTimer);
+  const department = currentDepartment();
+  const proofJobs = canUseJobSelector() ? jobs.filter(job => job.departments?.includes(department)) : jobs;
   // Stagger browser sessions so the shop's iPads do not all hit Apps Script
   // at the same instant at the start of a shift.
   const delay = 1000 + Math.floor(Math.random() * 4000);
   proofPreloadTimer = setTimeout(() => {
     proofPreloadTimer = null;
-    preloadCurrentAndNextWeekProofs(jobs, { cacheScope: currentUserId() }).catch(() => {});
+    preloadCurrentAndNextWeekProofs(proofJobs, { cacheScope: currentUserId() }).catch(() => {});
   }, delay);
 }
 
