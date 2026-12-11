@@ -86,7 +86,7 @@ function canViewOtherProduction(department) {
 }
 
 function canViewFullProductionCalendar(department) {
-  return department === 'Routing' || department === 'Graphics' || canViewOtherProduction(department);
+  return ['Routing', 'Graphics', 'Paint'].includes(department) || canViewOtherProduction(department);
 }
 
 // Which Squarecoil statuses feed that queue is an Admin-only setting: it
