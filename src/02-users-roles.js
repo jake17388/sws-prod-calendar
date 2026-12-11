@@ -57,11 +57,9 @@ function additionalFilesForClient(files) {
   });
 }
 
-// Only Admin/Manager can mark an entire job complete. Production-department
-// accounts complete their own tasks (see toggleDepartmentTaskDone), not the
-// whole job; Viewers never complete anything.
+// Whole-job completion is available to Admin, Manager, and Graphics accounts.
 function canMarkJobComplete(department) {
-  return department === 'Admin' || department === 'Manager';
+  return ['Admin', 'Manager', 'Graphics'].includes(department);
 }
 
 // Who may manually override a job's calculated due date, for one-off

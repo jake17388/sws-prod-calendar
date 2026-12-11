@@ -62,8 +62,7 @@ export const canEditDueDates = job => !!auth && (
   || (auth.department === 'Manager' && !!job?.isOtherProduction)
 );
 export const canManageUsers = () => !!(auth && auth.canManageUsers);
-// Only Admin/Manager can mark an entire job complete or assign departments.
-export const canMarkJobComplete = () => !!auth && (auth.department === 'Admin' || auth.department === 'Manager');
+export const canMarkJobComplete = () => !!auth && ['Admin', 'Manager', 'Graphics'].includes(auth.department);
 export const canAssignDepartments = () => !!auth && (auth.department === 'Admin' || auth.department === 'Manager');
 export const canUseJobSelector = () => !!auth && ['Manufacturing', 'Graphics', 'Routing', 'Paint', 'Letters', 'Assembly'].includes(auth.department);
 export const canViewHoursLog = () => !!auth && ['Admin', 'Manager', 'Viewer', 'Costing Viewer'].includes(auth.department);
