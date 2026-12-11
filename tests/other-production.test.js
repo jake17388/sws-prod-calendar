@@ -33,14 +33,14 @@ test('only Admin, Manager, and Viewer roles receive the Other Production queue',
   assert.equal(context.canViewOtherProduction('TV'), false);
 });
 
-test('Routing and Graphics see all calendar due dates regardless of department assignment', () => {
+test('Routing, Graphics, and Paint see all calendar due dates regardless of department assignment', () => {
   const context = loadBackend();
   context.getCalendarJobs = () => [
     { jobKey: '260001', dueDate: '2026-12-10' },
     { jobKey: '260002', dueDate: '2026-12-10' },
   ];
   context.getAllTracking = () => ({
-    '260002': { departments: ['Paint'], dueOverride: '2026-12-11' },
+    '260002': { departments: ['Assembly'], dueOverride: '2026-12-11' },
     '260003': { dueOverride: '2026-12-14' },
   });
   context.getTrackingVersion = () => 5;
@@ -50,7 +50,7 @@ test('Routing and Graphics see all calendar due dates regardless of department a
     version: snapshotVersion,
   });
 
-  for (const department of ['Routing', 'Graphics']) {
+  for (const department of ['Routing', 'Graphics', 'Paint']) {
     const actor = { department };
     const { jobs, version } = context.getProductionJobs({}, actor);
     assert.deepEqual(Array.from(jobs, job => [job.jobKey, job.dueDate]), [
@@ -65,8 +65,8 @@ test('Routing and Graphics see all calendar due dates regardless of department a
     assert.equal(context.canAssignDepartments(department), false);
   }
 
-  const paint = context.getProductionJobs({}, { department: 'Paint' });
-  assert.deepEqual(Array.from(paint.jobs, job => job.jobKey), ['260002']);
+  const assembly = context.getProductionJobs({}, { department: 'Assembly' });
+  assert.deepEqual(Array.from(assembly.jobs, job => job.jobKey), ['260002']);
   const manager = context.getProductionJobs({}, { department: 'Manager' });
   assert.deepEqual(Array.from(manager.jobs, job => job.jobKey), ['260001', '260002', '260003', '260004']);
 });
