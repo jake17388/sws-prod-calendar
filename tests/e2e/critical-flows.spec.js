@@ -176,6 +176,14 @@ async function mockBackend(page, { mustChangePin = false, department = 'Admin', 
     } else if (action === 'addNote') {
       currentJob = { ...currentJob, notes: [{ id: payload.noteId, text: payload.text, author: 'Test Admin', authorId: 'admin', createdAt: '2026-08-10T12:01:00.000Z' }], updatedAt: '2026-08-10T12:01:00.000Z' };
       body = { success: true, notes: currentJob.notes, updatedAt: currentJob.updatedAt };
+    } else if (action === 'toggleComplete') {
+      currentJob = {
+        ...currentJob,
+        completed: payload.completed,
+        completedAt: payload.completed ? new Date().toISOString() : '',
+        completedBy: payload.completed ? user : '',
+      };
+      body = { success: true, ...currentJob };
     } else if (action === 'updateDueDate') {
       if (otherProductionJob && payload.jobKey === otherProductionJob.jobKey) {
         otherProductionJob = { ...otherProductionJob, dueDate: payload.dueDate, dueOverride: payload.dueDate };
@@ -325,6 +333,25 @@ test('an Admin can sign in, open a job, and add a note immediately', async ({ pa
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Ready for production')).toBeVisible();
   await expect(page.getByText('Saving…')).toHaveCount(0);
+});
+
+test('Graphics can mark an unassigned job complete and reopen it', async ({ page }) => {
+  await mockBackend(page, { department: 'Graphics', jobDepartments: [] });
+  await page.addInitScript(() => localStorage.setItem('sws_prod_cal_auth_v2', JSON.stringify({
+    token: 'test-token', userId: 'graphics-user', user: 'Graphics User', department: 'Graphics',
+  })));
+  await page.goto('/');
+  await page.getByRole('button', { name: /Open 260001/ }).click();
+
+  const complete = page.getByRole('checkbox', { name: 'Mark job complete' });
+  const attribution = page.locator('#completed-info');
+  await expect(complete).toBeVisible();
+  await complete.check();
+  await expect(attribution).toContainText('Completed by:');
+  await complete.uncheck();
+  await expect(page.locator('#job-detail-complete-row')).not.toHaveClass(/is-saving/);
+  await expect(attribution).toBeEmpty();
+  await expect(complete).not.toBeChecked();
 });
 
 test('a signed-in user can search archived jobs and open their retained history', async ({ page }) => {

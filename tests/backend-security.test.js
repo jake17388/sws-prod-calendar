@@ -61,6 +61,27 @@ test('all accounts receive unique six-digit temporary PINs in alphabetical order
   assert.equal(values.TRAINING_PIN_BATCH, '2026-08-07-six-digit');
 });
 
+test('Graphics can complete and reopen whole jobs alongside Admins and Managers', () => {
+  const { context } = loadBackend();
+  context.json = value => value;
+  context.resolveActor = department => ({ department, name: department });
+  context.setTracking = (jobKey, { completed }, name) => ({ success: true, jobKey, completed, name });
+  context.evictSquarecoilFileCache = () => {};
+  const toggle = (department, completed) => context.routePost({ postData: { contents: JSON.stringify({
+    action: 'toggleComplete', token: department, jobKey: '260001', completed,
+  }) } });
+
+  for (const department of ['Graphics', 'Manager', 'Admin']) {
+    for (const completed of [true, false]) {
+      assert.deepEqual(toggle(department, completed), { success: true, jobKey: '260001', completed, name: department });
+    }
+  }
+  for (const department of ['Routing', 'Paint', 'Viewer']) {
+    assert.equal(toggle(department, true).error, 'forbidden');
+  }
+  assert.equal(context.canAssignDepartments('Graphics'), false);
+});
+
 test('public user records never expose credential material', () => {
   const { context } = loadBackend();
   const publicRecord = context.publicUser({
